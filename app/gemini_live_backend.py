@@ -26,7 +26,7 @@ DEFAULT_VOICE = 'Aoede'
 SEND_CHUNK = 8192
 OUT_CHUNK_BYTES = 4800  # 100 ms of 24kHz s16 mono
 SILENCE_MS = 800
-MAX_WARM_AGE = 480  # seconds before rotating standby setupComplete session
+MAX_WARM_AGE = 120  # seconds before rotating standby setupComplete session (Google closes idle ~3-4m)
 _BACKOFF_STEPS = (5, 15, 60, 120)
 
 
