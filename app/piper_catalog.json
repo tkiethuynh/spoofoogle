@@ -244,6 +244,46 @@
           "md5_digest": "0ead1c021e41c7c3a3889010c5357c75"
         }
       }
+    },
+    {
+      "id": "vi_VN-hoaimy-edge",
+      "name": "HoaiMy (Edge-TTS)",
+      "quality": "neural",
+      "language": "vi",
+      "language_code": "vi_VN",
+      "size_bytes": 0,
+      "files": {}
+    },
+    {
+      "id": "vi_VN-namminh-edge",
+      "name": "NamMinh (Edge-TTS)",
+      "quality": "neural",
+      "language": "vi",
+      "language_code": "vi_VN",
+      "size_bytes": 0,
+      "files": {}
+    },
+    {
+      "id": "vi_VN-vais1000-medium",
+      "name": "vais1000",
+      "quality": "medium",
+      "language": "vi",
+      "language_code": "vi_VN",
+      "size_bytes": 63228181,
+      "model_card_path": "vi/vi_VN/vais1000/medium/MODEL_CARD",
+      "model_card_url": "https://huggingface.co/rhasspy/piper-voices/blob/7e394cbe8861b97c4b4bccbae60f2ce57dcd916f/vi/vi_VN/vais1000/medium/MODEL_CARD",
+      "repository": "rhasspy/piper-voices",
+      "revision": "7e394cbe8861b97c4b4bccbae60f2ce57dcd916f",
+      "files": {
+        "vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx": {
+          "size_bytes": 63221984,
+          "md5_digest": "8a5a85614964fd22ff77694a99048d12"
+        },
+        "vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx.json": {
+          "size_bytes": 6197,
+          "md5_digest": "e134ef2bd72ef0a316de9b7285c52c93"
+        }
+      }
     }
   ]
 }

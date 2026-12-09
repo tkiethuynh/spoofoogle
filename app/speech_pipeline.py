@@ -61,6 +61,22 @@ def short_unresolved_action(question):
     if words[0]=='prosze':words=words[1:]
     return bool(words and re.fullmatch(r'wlacz|wylacz|ustaw|nastaw|otworz|zamknij|zapal|zgas|anuluj|zatrzymaj',words[0]))
 
+def local_answer(question, history=None):
+    """Music / timer / Home Assistant only. Returns None when no local
+    intent matched, so the caller can use another backend (e.g. Live API)
+    instead of the text LLM. No transcription retry."""
+    from local_music import handle as handle_music
+    music_response = handle_music(question, ROOT)
+    if music_response is not None:
+        return music_response
+    from mini_timers import handle as handle_timer
+    timer_response = handle_timer(question, root=ROOT)
+    if timer_response is not None:
+        return timer_response
+    from ha_local_assist import handle
+    return handle(question, history=history, root=ROOT, outcome={})
+
+
 def answer(question, history=None, retry_transcription=None):
     from local_music import handle as handle_music
     music_response=handle_music(question,ROOT)
@@ -94,7 +110,7 @@ def answer(question, history=None, retry_transcription=None):
         return system_message(ROOT,'Nie rozpoznałam polecenia lub urządzenia. Powtórz je dokładniej.')
     path=ROOT/'assistant_backend.json'
     backend=json.loads(path.read_text(encoding='utf-8-sig')).get('backend','deepseek') if path.exists() else 'deepseek'
-    if backend=='openai':
+    if backend in ('openai','live'):
         from openai_api_backend import answer as api_answer
         return api_answer(question,history=history)
     if backend=='codex':

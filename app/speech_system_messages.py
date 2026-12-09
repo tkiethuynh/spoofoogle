@@ -21,7 +21,29 @@ MESSAGES={
  'Nie ma tu lokalnego timera. Timer zapisany na: {owners}. Powiedz „wyłącz timer” przy właściwym głośniku.':('No timer on this speaker. Timer stored on: {owners}. Say cancel the timer at that speaker.','Hier gibt es keinen Timer. Timer auf: {owners}. Sage Timer stoppen an diesem Lautsprecher.','Aucun minuteur ici. Minuteur sur : {owners}. Dites annule le minuteur près de cette enceinte.','No hay temporizador aquí. Está en: {owners}. Di cancela el temporizador junto a ese altavoz.','Nessun timer qui. Timer su: {owners}. Di annulla il timer vicino a quell’altoparlante.','Geen timer hier. Timer op: {owners}. Zeg annuleer de timer bij die luidspreker.'),
 }
 
+VI_MESSAGES={
+ 'Powtórz proszę, nie zrozumiałam dokładnie.':'Xin hãy nói lại, tôi chưa nghe rõ.',
+ 'Nie rozpoznałam polecenia lub urządzenia. Powtórz je dokładniej.':'Tôi chưa nhận ra yêu cầu, bạn vui lòng nói rõ hơn.',
+ 'Home Assistant nie potwierdził wykonania polecenia.':'Home Assistant chưa xác nhận lệnh này.',
+ 'Home Assistant nie wykonał całego polecenia.':'Home Assistant chưa thực hiện xong toàn bộ lệnh.',
+ 'Wykonano polecenie w Home Assistant.':'Đã thực hiện lệnh trên Home Assistant.',
+ 'Home Assistant nie zwrócił odpowiedzi głosowej.':'Home Assistant không trả về phản hồi.',
+ 'Nie mogę potwierdzić wykonania polecenia w Home Assistant. Nie ponawiam go automatycznie.':'Tôi không thể xác nhận lệnh trên Home Assistant nên sẽ không tự động thử lại.',
+ 'Nie wysłałam polecenia wyłączenia. Powiedz: wyłącz timer, na głośniku z timerem.':'Hãy nói hủy hẹn giờ tại loa đang chạy hẹn giờ.',
+ 'Obsługa timerów jest teraz niedostępna. Nie ustawiłam timera.':'Tính năng hẹn giờ hiện không khả dụng.',
+ 'wysłano wyłączenie, brak potwierdzenia z głośnika':'đã gửi yêu cầu tắt nhưng loa chưa xác nhận',
+ 'czas upłynął':'hết giờ',
+ 'dzwoni':'đang reo',
+ 'pozostało ':'còn lại ',
+ 'Dzwonek wyciszony.':'Đã tắt chuông.',
+ 'Żaden timer teraz nie dzwoni.':'Hiện không có hẹn giờ nào đang reo.',
+ 'Anulowano timerów: {count}.':'Đã hủy {count} hẹn giờ.',
+ 'Nie ma tu lokalnego timera. Timer zapisany na: {owners}. Powiedz „wyłącz timer” przy właściwym głośniku.':'Không có hẹn giờ trên loa này. Hẹn giờ đang ở {owners}.',
+}
+
 def message(root,text,**values):
  code=selected(root)
- template=text if code=='pl' else dict(zip(CODES,MESSAGES[text]))[code]
+ if code=='pl': template=text
+ elif code=='vi': template=VI_MESSAGES.get(text, dict(zip(CODES,MESSAGES[text]))['en'])
+ else: template=dict(zip(CODES,MESSAGES[text])).get(code, dict(zip(CODES,MESSAGES[text]))['en'])
  return template.format(**values)

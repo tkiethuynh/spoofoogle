@@ -81,8 +81,10 @@ class Manager:
    path=executable()
   except RuntimeError:return {'installed':False,'authenticated':False,'method':None,'login_allowed':False,'message':'Zainstaluj Codex CLI na serwerze.'}
   try:
-   _login_policy(self.home);allowed=True;reason=''
-  except ValueError as error:allowed=False;reason=str(error)
+   cfg=_login_policy(self.home);allowed=True;reason=''
+  except ValueError as error:cfg={};allowed=False;reason=str(error)
+  if cfg.get('model_provider') and cfg.get('model_provider')!='openai':
+   return {'installed':True,'authenticated':True,'method':'api','login_allowed':True,'message':'Custom provider: '+str(cfg.get('model_provider'))}
   try:
    p=subprocess.run([path,'login','status'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=environment(),text=True,timeout=6,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
    text=p.stdout[:8192].lower();authenticated=p.returncode==0

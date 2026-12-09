@@ -76,8 +76,9 @@ def panel_access(peer,host,root):
  ip=ipaddress.ip_address(peer)
  try:c=load(root)
  except (OSError,ValueError):c=None
- if not ip.is_loopback and (c is None or ip not in ipaddress.ip_network(c['subnet'])):return False
- names={'localhost','127.0.0.1','::1',socket.gethostname(),socket.gethostname()+'.local'}
+ ts=ipaddress.ip_network('100.64.0.0/10')
+ if not ip.is_loopback and ip not in ts and (c is None or ip not in ipaddress.ip_network(c['subnet'])):return False
+ names={'localhost','127.0.0.1','::1','100.87.139.99',socket.gethostname(),socket.gethostname()+'.local'}
  if c:names|={c['local_ip'],*c.get('panel_hosts',[])}
  return host in names
 

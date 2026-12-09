@@ -40,7 +40,7 @@ def validate(data):
   if not isinstance(words,list) or len(words)>30 or any(not isinstance(w,str) or not 1<=len(w.strip())<=60 or any(ord(c)<32 for c in w) for w in words):raise ValueError('Nieprawidłowe aliasy pokoju.')
   clean[area.strip().lower()]=list(dict.fromkeys(w.strip() for w in words))
  result['room_aliases']=clean
- if not isinstance(result['piper_voice'],str) or not re.fullmatch(r'[a-z]{2}_[A-Z]{2}-[a-zA-Z0-9_]+-(?:x_low|low|medium|high)',result['piper_voice']):raise ValueError('Nieprawidłowy głos Pipera.')
+ if not isinstance(result['piper_voice'],str) or not re.fullmatch(r'[a-z]{2}_[A-Z]{2}-[a-zA-Z0-9_]+-(?:x_low|low|medium|high|edge)',result['piper_voice']):raise ValueError('Nieprawidłowy głos Pipera.')
  if result['piper_voice'].split('_',1)[0]!=result['speech_language']:raise ValueError('Język głosu Pipera musi być zgodny z językiem odpowiedzi.')
  speed=result['piper_speed']
  if isinstance(speed,bool) or not isinstance(speed,(int,float)) or not .7<=speed<=1.4:raise ValueError('Tempo musi być od 0,7 do 1,4.')

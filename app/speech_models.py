@@ -40,7 +40,7 @@ def download_whisper(root,model):
  if whisper_installed(root,model):return {'model':model,'status':'ready','downloaded':False}
  if target.exists() or target.is_symlink():raise ValueError('An incomplete Whisper directory exists. Move it aside before retrying.')
  from huggingface_hub import HfApi,snapshot_download
- repository='Systran/faster-whisper-'+model
+ repository='mad1999/pho-whisper-tiny-ct2' if (model=='tiny' and os.environ.get('SPOOF_PHOWHISPER')=='1') else 'Systran/faster-whisper-'+model
  metadata=HfApi(token=False).model_info(repository,files_metadata=True)
  revision=metadata.sha
  expected={item.rfilename:item for item in metadata.siblings}

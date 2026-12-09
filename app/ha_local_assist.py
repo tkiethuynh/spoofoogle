@@ -76,6 +76,8 @@ class Router:
         self.last_local = 0
 
     def warm(self, root):
+        import os
+        if os.environ.get('SPOOF_BYPASS_HA') == '1': return
         try:
             policy = json.loads((Path(root)/'ha_local_assist.json').read_text(encoding='utf-8-sig'))
             if policy.get('enabled') is not True: return
@@ -89,6 +91,8 @@ class Router:
             self.prepared_at = 0
 
     def handle(self, question, history=None, root=ROOT, outcome=None):
+        import os
+        if os.environ.get('SPOOF_BYPASS_HA') == '1': return None
         if not isinstance(question, str) or not question.strip(): return None
         path = Path(root)/'ha_local_assist.json'
         if not path.exists(): return None

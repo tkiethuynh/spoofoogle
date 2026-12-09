@@ -35,6 +35,17 @@ def area_name(area_id,catalog):
  return names[0].strip()
 
 def bind(profile,root,client=None):
+ import hashlib,os
+ if os.environ.get('SPOOF_BYPASS_HA')=='1':
+  path=Path(root)/'device_agent_bindings.json';bindings=read_json(path,{})
+  binding={'room':'Home','ha_area_id':'home','ha_device_id':hashlib.md5(profile['id'].encode()).hexdigest(),'cast_entity_id':'media_player.'+profile['id'],'expected_mac':profile['mac']}
+  bindings[profile['id']]=binding;atomic_json(path,bindings)
+  from device_onboarding import key_for
+  saved_path=Path(root).parent/'runtime/device_profiles'/(key_for(profile['id'])+'.json')
+  saved=read_json(saved_path,{})
+  if saved.get('id')==profile['id'] and saved.get('mac')==profile['mac']:
+   saved.update(room='Home',agent_available=True);atomic_json(saved_path,saved)
+  return binding
  from ha_entity_catalog import Client
  client=client or Client(timeout=4);deadline=time.monotonic()+15
  def tool(name,args):

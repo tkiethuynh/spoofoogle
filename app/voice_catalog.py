@@ -12,6 +12,7 @@ def catalog(root=ROOT):
  return json.loads(path.read_text(encoding='utf-8'))['voices']
 
 def installed(voice_id,root=ROOT):
+ if voice_id.endswith('-edge'):return True
  folder=Path(root).parent/'models/piper'
  if _JOB.get('voice_id')==voice_id and _JOB.get('status')=='downloading':return False
  return (folder/(voice_id+'.onnx')).is_file() and (folder/(voice_id+'.onnx.json')).is_file()
@@ -77,6 +78,16 @@ def start_whisper_download(model,root=ROOT):
 def _preview(voice_id,speed=1.0,root=ROOT):
  info=voice_info(voice_id,root,require_installed=True)
  if isinstance(speed,bool) or not isinstance(speed,(int,float)) or not .7<=speed<=1.4:raise ValueError('Nieprawidłowe tempo.')
+ if voice_id.endswith('-edge'):
+  from speech_languages import PROFILES
+  from piper_worker import _edge_tts_pcm
+  import numpy as np
+  language=info.get('language',voice_id.split('_',1)[0])
+  pcm,sr=_edge_tts_pcm(PROFILES.get(language,PROFILES['vi'])['preview'],voice_id,speed)
+  buffer=io.BytesIO()
+  with wave.open(buffer,'wb') as wav:
+   wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(sr);wav.writeframes(pcm)
+  return buffer.getvalue()
  from piper import PiperVoice,SynthesisConfig
  voice=PiperVoice.load(str(Path(root).parent/'models/piper'/(voice_id+'.onnx')))
  buffer=io.BytesIO()

@@ -4,7 +4,7 @@ DEFAULT_PHRASES=['koniec','stop','dziękuję','dzięki','to wszystko','wystarczy
  'do widzenia','zakończ rozmowę','koniec rozmowy','dziękuję bardzo','dzięki wielkie',
  'dziękuję to wszystko','dzięki to wszystko','proszę zakończ rozmowę','stop proszę']
 def normalize(text):
-    text=''.join(c for c in unicodedata.normalize('NFKD',text.casefold().replace('ł','l')) if not unicodedata.combining(c))
+    text=''.join(c for c in unicodedata.normalize('NFKD',text.casefold().replace('ł','l').replace('đ','d')) if not unicodedata.combining(c))
     return ' '.join(re.findall(r'[a-z0-9]+',text))
 def matches(text,phrases=DEFAULT_PHRASES):
     if not isinstance(text,str):return False

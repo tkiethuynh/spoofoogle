@@ -148,7 +148,7 @@ def parse(text):
  m=re.fullmatch(r'(?:anuluj|usun|wylacz|zatrzymaj) (timer|tajmer|tajemer|taimer|minutnik)(?: (.+))?',text)
  if m:return 'cancel',{'name':m[2] or ''}
  if text in ('anuluj wszystkie timery','usun wszystkie timery'):return 'cancel_all',{}
- if text in ('wycisz timer','wycisz minutnik','ucisz timer','zatrzymaj dzwonienie'):return 'silence',{}
+ if text in ('wycisz timer','wycisz minutnik','ucisz timer','zatrzymaj dzwonienie','tat chuong','ngung chuong'):return 'silence',{}
  if re.search(r'\b(?:timer|tajmer|tajemer|taimer|minutnik)(?:a|ze|y|ow)?\b',text) and not re.match(r'^(?:co|jak|dlaczego|czym|czy) ',text):
   return 'clarify',{}
  return None
@@ -177,13 +177,14 @@ def command_for(text,root=ROOT,now=None):
  expires=pending.get('expires')
  valid=pending.get('kind')=='duration' and type(expires) in (int,float) and math.isfinite(expires) and now<expires<=now+45
  normalized=normalize(text)
- reply=re.sub(r'^(?:na|przez) +| +prosze$','',normalized)
+ reply=re.sub(r'^(?:na|przez|trong|sau) +| +(?:prosze|nhe|di|nha|nua|giup toi|cho toi)$','',normalized)
  from timer_language_commands import duration as foreign_duration,number as foreign_number
  seconds=(duration(reply) or foreign_duration(reply)) if valid else None
- if seconds and (number(reply.split()[:1]) is not None or foreign_number(reply.split()[:1]) is not None):
+ first_word=reply.split()[:1]
+ if seconds and (number(first_word) is not None or foreign_number(first_word) is not None or first_word==['nua']):
   path.unlink(missing_ok=True)
   return 'create',{'seconds':seconds,'name':''}
- if valid and number(reply.split()) is not None:
+ if valid and (number(reply.split()) is not None or foreign_number(reply.split()) is not None):
   return 'invalid',{}  # Still require an explicit unit; do not assume minutes.
  path.unlink(missing_ok=True)
  return None
@@ -316,7 +317,7 @@ def handle(text,root=ROOT):
  transcript_diagnostic(root,text,report)
  return result
 def silence_for_stop(text,root=ROOT):
- if not matches(text,['stop','stop proszę']):return False
+ if not matches(text,['stop','stop proszę','dừng','dừng lại','tắt chuông','ngừng chuông']):return False
  with _guard:runtime=_runtime
  return bool(runtime and runtime.cancel(ringing_only=True))
 def close():

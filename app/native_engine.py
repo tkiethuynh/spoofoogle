@@ -41,6 +41,30 @@ SOURCE = ROOT/'assets'
 STT_CONTEXT = DEFAULT_PROMPT
 
 
+def _backend_is_live():
+    try:
+        return json.loads((ROOT / 'assistant_backend.json').read_text(encoding='utf-8-sig')).get('backend') == 'live'
+    except (OSError, ValueError):
+        return False
+
+
+def _live_turn(pcm, history):
+    """Gemini Live API turn. pcm is a float32 numpy array at 16kHz.
+    Returns (audio24_bytes, input_transcript, output_transcript, first_audio_seconds)."""
+    import numpy as np
+    pcm16 = (np.clip(pcm, -1.0, 1.0) * 32767).astype('<i2').tobytes()
+    from gemini_live_backend import run_turn as live_run_turn
+    return live_run_turn(pcm16, root=ROOT, history=history)
+
+
+def _live_stream(pcm, history):
+    """Start streaming Gemini Live API turn (24kHz chunks as they arrive)."""
+    import numpy as np
+    pcm16 = (np.clip(pcm, -1.0, 1.0) * 32767).astype('<i2').tobytes()
+    from gemini_live_backend import stream_turn as live_stream_turn
+    return live_stream_turn(pcm16, root=ROOT, history=history)
+
+
 class Engine:
     def __init__(self):
         self.lock = threading.Lock()
@@ -53,6 +77,9 @@ class Engine:
         if backend_file.exists() and json.loads(backend_file.read_text(encoding='utf-8-sig')).get('backend')=='codex':
             from codex_session import warm
             warm()
+        elif _backend_is_live():
+            from gemini_live_backend import warm as warm_live
+            warm_live(ROOT)
         self.header = (SOURCE / 'mic_flac_header.bin').read_bytes()
         self.whisper_model_name=load_speech_preferences(ROOT)['whisper_model']
         model_path=ROOT.parent/'models'/('whisper-'+self.whisper_model_name)
@@ -133,6 +160,7 @@ class Engine:
                     report['arbitration_winner']=result.get('winner')
                     report['arbitration_reason']='late_decision_before_agent'
                     raise ArbitrationLost()
+            live_stream = None
             try:
                 enforce_selection()
                 desired_model=load_speech_preferences(ROOT)['whisper_model']
@@ -188,26 +216,54 @@ class Engine:
                 # The Mini must receive processing feedback during STT too.
                 # A short/noisy utterance can make Whisper take longer than AI.
                 with ProcessingHeartbeat(tracked,stream) as heartbeat:
-                    segments, _ = self.model.transcribe(pcm, language=transcription_language(load_speech_preferences(ROOT)), beam_size=load_speech_preferences(ROOT)['whisper_beam_size'],
-                        temperature=0, max_new_tokens=128, condition_on_previous_text=False,
-                        initial_prompt=load_speech_preferences(ROOT)['whisper_prompt'],
-                        vad_filter=False)
-                    segments = list(segments)
-                    check_cancelled()
-                    if stt_diagnostics_active(ROOT):
-                        from stt_diagnostics import segment_summary
-                        report['stt_segments']=segment_summary(segments)
-                    unreliable = any((getattr(segment, 'no_speech_prob', 0) > 0.6 and
-                        getattr(segment, 'avg_logprob', 0) < -1.0) or
-                        getattr(segment, 'compression_ratio', 0) > 2.4 for segment in segments)
-                    uncertain = not unreliable and any(
-                        getattr(segment, 'avg_logprob', 0) < -1.0 for segment in segments)
-                    report['stt_rejected'] = unreliable
-                    report['stt_uncertain'] = uncertain
-                    if segments:
-                        report['stt_min_logprob'] = round(min(getattr(s,'avg_logprob',0) for s in segments),3)
-                        report['stt_max_no_speech_prob'] = round(max(getattr(s,'no_speech_prob',0) for s in segments),3)
-                    recognized_text = ' '.join(segment.text for segment in segments).strip()
+                    live_audio = None
+                    live_response_text = ''
+                    live_ok = False
+                    if _backend_is_live():
+                        try:
+                            live_stream = _live_stream(pcm, self.memory.messages())
+                            live_stream.wait_first(timeout=20)
+                            recognized_text = live_stream.in_text.strip() or '(voice)'
+                            live_response_text = live_stream.out_text
+                            live_ok = True
+                            segments = []
+                            unreliable = False
+                            uncertain = False
+                            report['stt_rejected'] = False
+                            report['stt_uncertain'] = False
+                            report['live_api'] = {
+                                'model': live_stream.model,
+                                'warm': getattr(live_stream, 'warm_hit', False),
+                                'first_audio_seconds': round(live_stream.first_audio_at, 2) if live_stream.first_audio_at else None,
+                            }
+                        except Exception:
+                            if live_stream is not None:
+                                live_stream.close()
+                                live_stream = None
+                            logging.warning('[gemini-live] stream failed, falling back to Whisper', exc_info=True)
+                            live_audio = None
+                    if not live_ok:
+                        _lang=transcription_language(load_speech_preferences(ROOT))
+                        segments, _ = self.model.transcribe(pcm, language=_lang, beam_size=load_speech_preferences(ROOT)['whisper_beam_size'],
+                            temperature=0, max_new_tokens=128, condition_on_previous_text=False,
+                            initial_prompt=None if _lang=='vi' else load_speech_preferences(ROOT)['whisper_prompt'],
+                            vad_filter=False)
+                        segments = list(segments)
+                        check_cancelled()
+                        if stt_diagnostics_active(ROOT):
+                            from stt_diagnostics import segment_summary
+                            report['stt_segments']=segment_summary(segments)
+                        unreliable = any((getattr(segment, 'no_speech_prob', 0) > 0.6 and
+                            getattr(segment, 'avg_logprob', 0) < -1.0) or
+                            getattr(segment, 'compression_ratio', 0) > 2.4 for segment in segments)
+                        uncertain = not unreliable and any(
+                            getattr(segment, 'avg_logprob', 0) < -1.0 for segment in segments)
+                        report['stt_rejected'] = unreliable
+                        report['stt_uncertain'] = uncertain
+                        if segments:
+                            report['stt_min_logprob'] = round(min(getattr(s,'avg_logprob',0) for s in segments),3)
+                            report['stt_max_no_speech_prob'] = round(max(getattr(s,'no_speech_prob',0) for s in segments),3)
+                        recognized_text = ' '.join(segment.text for segment in segments).strip()
                     enforce_selection(stt_complete=True)
                     capture_end=getattr(output,'capture_ended_at',None)
                     if type(capture_end) not in (int,float) or not math.isfinite(capture_end):capture_end=report['started']
@@ -255,6 +311,17 @@ class Engine:
                         response=''
                     elif uncertain:
                         response = system_message(ROOT,'Powtórz proszę, nie zrozumiałam dokładnie.')
+                    elif not ending and question and (live_stream is not None or live_audio is not None):
+                        from speech_pipeline import local_answer as local_intent_answer
+                        local_response = local_intent_answer(question, history=history) if question != '(voice)' else None
+                        if local_response is not None:
+                            response = local_response
+                            live_audio = None  # local intent: speak via Piper as usual
+                            if live_stream is not None:
+                                live_stream.close()
+                                live_stream = None
+                        else:
+                            response = live_response_text
                     elif not ending and question:
                         def retry_transcription():
                             nonlocal question,ending,native_probe
@@ -305,10 +372,17 @@ class Engine:
                     report['native_timer_delivery']='prepared'
                     from native_timer_probe import confirmation as native_timer_confirmation
                     response=native_timer_confirmation(native_probe,ROOT)
+                    live_audio = None  # STAGED FIX 2026-12-09: native timer must speak the local confirmation via Piper, not the Live API audio (which may refuse/question the timer while the native timer is still created). Deploy = copy to mido + docker restart spoofoogle.
+                    if live_stream is not None:
+                        live_stream.close()
+                        live_stream = None
                     ending=False
                     from privacy import transcript_diagnostic
                     transcript_diagnostic(ROOT,question,{'route':'handled','response_type':'action_done'})
                 if ending:
+                    if live_stream is not None:
+                        live_stream.close()
+                        live_stream = None
                     from mini_timers import silence_for_stop
                     silence_for_stop(question,ROOT)
                     self.memory.clear()
@@ -333,7 +407,28 @@ class Engine:
                 logging.info('[native-bot] answer_chars=%s', len(response))
                 settings=load_speech_preferences(ROOT)
                 worker=getattr(self,'speech_worker',None)
-                if settings.get('speech_delivery_mode')=='streamed' and callable(getattr(worker,'chunks',None)) and not native_probe:
+                if live_stream is not None and not native_probe:
+                    from native_s3_streaming import send_chunks
+                    from speaker_echo import remember_duration
+                    echo_origin=time.time();previous_duration=0.
+                    def remember_live_stream(duration):
+                        nonlocal previous_duration
+                        until=max(echo_origin+duration,time.time()+duration-previous_duration)
+                        previous_duration=duration
+                        try:remember_duration(ROOT,live_stream.out_text or response or 'voice',until-echo_origin,now=echo_origin)
+                        except Exception:logging.debug('[speaker-echo] streamed registration skipped',exc_info=True)
+                    report['streamed_audio']=send_chunks(tracked,stream,live_stream.chunks(),
+                        text=live_stream.out_text or response or '...',processing_started=True,on_duration=remember_live_stream)
+                    final_out = live_stream.out_text.strip() or response
+                    final_in = live_stream.in_text.strip() or ('' if question == '(voice)' else question)
+                    checkpoint('tts_stream_submission')
+                    report['times_seconds']['tts']=report['times_seconds']['tts_stream_submission']
+                    report['tts_voice']='gemini-live'
+                    if not tracked.terminal_sent:raise RuntimeError('Streamed audio has no terminal marker')
+                    report['delivery']='submitted';report['speech_delivery_mode']='streamed'
+                    if final_in and final_out:self.memory.add(final_in,final_out)
+                    return
+                if settings.get('speech_delivery_mode')=='streamed' and callable(getattr(worker,'chunks',None)) and not native_probe and live_audio is None:
                     from native_s3_streaming import send_chunks
                     from speaker_echo import remember_duration
                     echo_origin=time.time();previous_duration=0.
@@ -357,7 +452,11 @@ class Engine:
                     folder = Path(folder)
                     text_path, wav_path = folder / 'text.txt', folder / 'speech.wav'
                     text_path.write_text(response, encoding='utf-8')
-                    if getattr(self,'speech_worker',None) is not None:
+                    if live_audio is not None:
+                        from gemini_live_backend import write_wav as live_write_wav
+                        live_write_wav(live_audio, wav_path)
+                        report['tts_voice'] = 'gemini-live'
+                    elif getattr(self,'speech_worker',None) is not None:
                         self.speech_worker.speak(text_path,wav_path)
                     else:
                         completed = subprocess.run([
@@ -369,7 +468,8 @@ class Engine:
                             raise RuntimeError('SAPI failed')
                     if not wav_path.is_file() or wav_path.stat().st_size <= 44:
                         raise RuntimeError('SAPI did not produce a nonempty WAV')
-                    report['tts_voice']=getattr(getattr(self,'speech_worker',None),'voice_id',None)
+                    if live_audio is None:
+                        report['tts_voice']=getattr(getattr(self,'speech_worker',None),'voice_id',None)
                     checkpoint('sapi')
                     from native_s3_speaker import send_audio
                     timer_options={}
@@ -412,6 +512,8 @@ class Engine:
                 logging.error('[native-bot] failed stream=%s error_type=%s', stream,type(error).__name__)
                 raise
             finally:
+                if live_stream is not None:
+                    live_stream.close()
                 timer_scope.close()
                 report['terminal_submitted'] = tracked.terminal_sent
                 report['elapsed_seconds'] = round(time.monotonic() - started, 3)
@@ -429,3 +531,5 @@ class Engine:
             close()
             from openai_api_backend import close as close_api
             close_api()
+            from gemini_live_backend import close as close_live
+            close_live()

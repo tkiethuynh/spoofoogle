@@ -45,7 +45,7 @@ class ProbeClaimed(Exception):
  pass
 
 def normalize(text):
- return ' '.join(re.sub(r'[^a-z0-9 ]',' ',unicodedata.normalize('NFKD',text.lower()).encode('ascii','ignore').decode()).split())
+ return ' '.join(re.sub(r'[^a-z0-9 ]',' ',unicodedata.normalize('NFKD',text.lower().replace('đ','d')).encode('ascii','ignore').decode()).split())
 
 def build_probe(*,seconds=30,timer_id=None):
  if type(seconds) is not int or not 5<=seconds<=60:raise ValueError('Probe duration outside 5..60 seconds')
@@ -66,7 +66,7 @@ def native_command(question,root):
  except (OSError,ValueError):return None
  if not enabled:return None
  command=command_for(question,root)
- stop=matches(question,['stop','stop proszę'])
+ stop=matches(question,['stop','stop proszę','dừng','dừng lại','tắt chuông','ngừng chuông'])
  if not command and not stop:return None
  store=Store(root)
  if command and command[0]=='create':
@@ -130,7 +130,7 @@ def consume(question,root):
  general=native_command(question,root)
  if general:return general
  from conversation_end import matches
- if matches(question,['stop','stop proszę']) or normalize(question) in {'anuluj test','anuluj test natywnego timera','anuluj test natywnego tajmera','anuluj test natywnego taimera','anuluj test natywnego tajnera'}:
+ if matches(question,['stop','stop proszę','dừng','dừng lại','tắt chuông','ngừng chuông']) or normalize(question) in {'anuluj test','anuluj test natywnego timera','anuluj test natywnego tajmera','anuluj test natywnego taimera','anuluj test natywnego tajnera'}:
   active=Path(root).parent/'runtime/native_timer_probe_active.json'
   try:
    cfg=json.loads(active.read_text(encoding='utf-8'))

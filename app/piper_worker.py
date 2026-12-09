@@ -7,11 +7,36 @@ import wave
 from privacy import temp_root
 from speech_preferences import load as load_speech_preferences
 ROOT=Path(__file__).resolve().parent
+EDGE_VOICES={'vi_VN-hoaimy-edge':'vi-VN-HoaiMyNeural','vi_VN-namminh-edge':'vi-VN-NamMinhNeural'}
+
+def _edge_tts_pcm(text,voice_id,speed=1.0):
+    import asyncio,io,av,edge_tts,numpy as np
+    voice=EDGE_VOICES.get(voice_id,'vi-VN-HoaiMyNeural')
+    pct=int(round((float(speed)-1.0)*100))
+    rate=f'{pct:+d}%'
+    async def _fetch():
+        comm=edge_tts.Communicate(text,voice,rate=rate)
+        buf=bytearray()
+        async for chunk in comm.stream():
+            if chunk['type']=='audio':buf.extend(chunk['data'])
+        return bytes(buf)
+    mp3=asyncio.run(_fetch())
+    if not mp3:raise RuntimeError('Edge-TTS returned empty audio')
+    container=av.open(io.BytesIO(mp3),format='mp3')
+    resampler=av.AudioResampler(format='s16',layout='mono',rate=22050)
+    chunks=[]
+    for frame in container.decode(audio=0):
+        for rframe in resampler.resample(frame):
+            chunks.append(rframe.to_ndarray().reshape(-1))
+    pcm=np.concatenate(chunks).astype(np.int16).tobytes()
+    return pcm,22050
 class PiperSpeechWorker:
     def __init__(self):
         self.lock=threading.Lock();self.voice=None;self.closed=False;self.model_path=None
         self._ensure_voice(load_speech_preferences(ROOT))
     def _ensure_voice(self,settings):
+        if str(settings.get('piper_voice','')).endswith('-edge'):
+            self.voice=None;self.model_path=settings['piper_voice'];self.voice_id=settings['piper_voice'];return
         # Explicit validated profile settings take precedence over a legacy environment override.
         import json
         config=ROOT/'speech_preferences.json'
@@ -35,6 +60,11 @@ class PiperSpeechWorker:
             settings=load_speech_preferences(ROOT);self._ensure_voice(settings)
             text=Path(text_file).read_text(encoding='utf-8-sig')
             if not text.strip() or len(text)>12000:raise ValueError('Invalid synthesis text')
+            if str(settings.get('piper_voice','')).endswith('-edge'):
+                pcm,sr=_edge_tts_pcm(text,settings['piper_voice'],settings.get('piper_speed',1.0))
+                with wave.open(str(output_path),'wb') as output:
+                    output.setnchannels(1);output.setsampwidth(2);output.setframerate(sr);output.writeframes(pcm)
+                return
             kwargs={}
             if settings['piper_speed']!=1.0:
                 from piper import SynthesisConfig
@@ -54,6 +84,13 @@ class PiperSpeechWorker:
         with self.lock:
             if self.closed:raise RuntimeError('Piper worker closed')
             settings=load_speech_preferences(ROOT);self._ensure_voice(settings)
+            if str(settings.get('piper_voice','')).endswith('-edge'):
+                import numpy as np
+                pcm,sr=_edge_tts_pcm(text,settings['piper_voice'],settings.get('piper_speed',1.0))
+                arr=np.frombuffer(pcm,dtype=np.int16).astype(np.float32)/32768.0
+                check_cancelled()
+                yield arr,sr
+                return
             from piper import SynthesisConfig
             iterator=iter(self.voice.synthesize(text,syn_config=SynthesisConfig(length_scale=1.0/settings['piper_speed'])))
             while True:

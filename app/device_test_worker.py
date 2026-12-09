@@ -38,10 +38,10 @@ def rules(profile,network):
  return table,f"""table inet {table} {{
  set local_v4 {{ type ipv4_addr; flags interval; elements = {{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8, 224.0.0.0/4, 255.255.255.255 }} }}
  chain prerouting {{ type nat hook prerouting priority -101; policy accept;
-  iifname "{iface}" ip saddr {ip} ip daddr {host} tcp dport 443 counter redirect to :{tls_port}
-  iifname "{iface}" ip saddr {ip} ip daddr != @local_v4 tcp dport 443 counter redirect to :{tls_port}
-  iifname "{iface}" ip saddr {ip} ip daddr {host} tcp dport 80 counter redirect to :{http_port}
-  iifname "{iface}" ip saddr {ip} ip daddr != @local_v4 tcp dport 80 counter redirect to :{http_port}
+  iifname "{iface}" ip saddr {ip} ip daddr {host} tcp dport 443 counter dnat ip to {host}:{tls_port}
+  iifname "{iface}" ip saddr {ip} ip daddr != @local_v4 tcp dport 443 counter dnat ip to {host}:{tls_port}
+  iifname "{iface}" ip saddr {ip} ip daddr {host} tcp dport 80 counter dnat ip to {host}:{http_port}
+  iifname "{iface}" ip saddr {ip} ip daddr != @local_v4 tcp dport 80 counter dnat ip to {host}:{http_port}
  }}
  chain forward {{ type filter hook forward priority -11; policy accept;
   iifname "{iface}" ip saddr {ip} ip daddr != @local_v4 counter drop
@@ -83,7 +83,7 @@ def main():
  from privacy import log_handler,temp_root
  logging.basicConfig(level=logging.INFO,format='%(asctime)s [speaker:'+args.key+'] %(message)s',handlers=[log_handler(ROOT,'device_transport_'+args.key+'.log')])
  from egress_policy import EgressPolicy
- EgressPolicy(lan=network['subnet'],api_host='localhost').install()
+ EgressPolicy(lan=network['subnet'],api_host='localhost',extra_api_hosts=('speech.platform.bing.com',)).install()
  stop=threading.Event();report={'mode':args.mode,'state':'preparing','started':time.time(),'tls_accepted':0,'s3_tls_accepted':0,'tls_rejected':0,'audio_requests':0,'response_submitted':0,'ipv6_blocked':False}
  report_path=storage(ROOT,'device_tests')/(args.key+'.json');lock=threading.Lock()
  def update(**values):

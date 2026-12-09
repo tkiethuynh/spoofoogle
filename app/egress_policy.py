@@ -107,7 +107,8 @@ class EgressPolicy:
         elif event == 'socket.connect':
             self.check_connect(args[1], udp=(args[0].type & 0xf) == socket.SOCK_DGRAM)
         elif event in ('socket.sendto', 'socket.sendmsg'):
-            self.check_connect(args[-1], udp=True)
+            if args[-1] is not None:
+                self.check_connect(args[-1], udp=(args[0].type & 0xf) == socket.SOCK_DGRAM)
 
     def install(self):
         if self.installed:

@@ -1,8 +1,28 @@
-"""Responses API agent with local MCP execution and no action replay/fallback."""
-import asyncio,concurrent.futures,datetime,hashlib,json,logging,queue,re,threading,time
+"""Responses API agent with local MCP execution and no action replay/fallback.
+
+Gemini path (added 2026-12-09): models starting with 'gemini-' use the
+Gemini OpenAI-compatible endpoint via Chat Completions, because that endpoint
+does NOT implement the Responses API (/v1/responses -> 404). MCP is optional
+on this path: with SPOOF_BYPASS_HA=1 and no MCP server configured, the agent
+runs plain chat (no HA tools) instead of failing at startup.
+"""
+import asyncio,concurrent.futures,datetime,hashlib,json,logging,os,queue,re,threading,time
 from contextlib import AsyncExitStack
 from pathlib import Path
 from ai_backend_settings import config,credentials,mcp_connection
+
+GEMINI_BASE_URL='https://generativelanguage.googleapis.com/v1beta/openai/'
+OPENAI_BASE_URL='https://api.openai.com/v1'
+
+def endpoint_for(model):
+ """Return (base_url, transport) for a model name.
+
+ Gemini models -> Gemini OpenAI-compatible endpoint + Chat Completions.
+ Anything else -> OpenAI default + Responses API (original behaviour).
+ """
+ if (model or '').startswith('gemini-'):
+  return (GEMINI_BASE_URL,'chat')
+ return (OPENAI_BASE_URL,'responses')
 
 ROOT=Path(__file__).resolve().parent
 CORE_TOOLS=('ha_search','ha_get_state','ha_call_service','ha_list_floors_areas','ha_get_skill_guide')
@@ -81,12 +101,14 @@ async def connect_mcp(stack,connection):
  if not tools:raise RuntimeError('No MCP tools available')
  return session,tools
 
-def error_message(error,action_started=False):
+def error_message(error,action_started=False,model=''):
  name=type(error).__name__
- if action_started:return 'Nie udało mi się potwierdzić wykonania polecenia w Home Assistant. Sprawdź stan urządzenia przed ponowieniem.'
- if name=='AuthenticationError':return 'Klucz OpenAI API został odrzucony. Sprawdź ustawienia asystenta.'
- if name=='RateLimitError':return 'OpenAI API zgłasza limit użycia lub brak środków. Sprawdź rozliczenie API.'
- return 'Nie udało mi się uzyskać odpowiedzi z API lub Home Assistanta. Spróbuj ponownie za chwilę.'
+ if action_started:return 'Tôi chưa xác nhận được lệnh đã chạy trong Home Assistant. Kiểm tra thiết bị trước khi thử lại.'
+ if name=='AuthenticationError':
+  if (model or '').startswith('gemini-'):return 'Khóa Gemini API bị từ chối. Kiểm tra lại khóa trong cài đặt.'
+  return 'Khóa OpenAI API bị từ chối. Kiểm tra lại khóa trong cài đặt.'
+ if name=='RateLimitError':return 'API báo hết lượt dùng hoặc hết tiền. Kiểm tra gói cước API.'
+ return 'Tôi không lấy được câu trả lời từ API. Thử lại sau một lát nhé.'
 
 async def run_turn(client,session,available,options,instructions,messages,preferences,stats,cancel_check=None):
  def cancelled():
@@ -143,6 +165,75 @@ async def run_turn(client,session,available,options,instructions,messages,prefer
      output=tool_text(result)
      if not read_only:executed[signature]=output
    messages.append({'type':'function_call_output','call_id':call.call_id,'output':output})
+def chat_function_tool(tool):
+ if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',tool.name):raise ValueError('Unsupported MCP tool name')
+ params=tool.inputSchema if isinstance(tool.inputSchema,dict) else {'type':'object','properties':{}}
+ return {'type':'function','function':{'name':tool.name,'description':tool.description or tool.name,'parameters':params}}
+
+CHAT_DISCOVER={'type':'function','function':{'name':'ha_discover_tools','description':'Find additional Home Assistant MCP tools. Use English keywords or an exact tool name; empty query lists names. No device action is executed. Returned matching tools become callable on the next step.',
+ 'parameters':{'type':'object','properties':{'query':{'type':'string'}},'required':['query'],'additionalProperties':False}}}
+
+async def run_turn_chat(client,session,available,options,instructions,messages,preferences,stats,cancel_check=None):
+ """Chat Completions equivalent of run_turn, for endpoints without Responses API.
+
+ messages are already OpenAI chat-shaped (system instructions are passed
+ separately). With no MCP session (HA bypassed) this is a single plain call.
+ """
+ def cancelled():
+  if cancel_check is not None and cancel_check():
+   from voice_agent_budget import VoiceTurnCancelled
+   raise VoiceTurnCancelled()
+ by_name={tool.name:tool for tool in available};active={name for name in CORE_TOOLS if name in by_name};executed={}
+ chat=[{'role':'system','content':instructions}]+list(messages)
+ for _ in range(7):
+  cancelled()
+  kwargs={'model':options['model'],'messages':chat,'reasoning_effort':preferences['reasoning_effort'],'max_tokens':2048}
+  if session is not None:
+   kwargs['tools']=[chat_function_tool(by_name[name]) for name in sorted(active)]+[CHAT_DISCOVER]
+   kwargs['parallel_tool_calls']=False
+  response=await client.chat.completions.create(**kwargs)
+  stats['api_requests']+=1
+  cancelled()
+  usage=getattr(response,'usage',None)
+  if usage:
+   stats['input_tokens']+=getattr(usage,'prompt_tokens',0) or 0;stats['output_tokens']+=getattr(usage,'completion_tokens',0) or 0
+   details=getattr(usage,'prompt_tokens_details',None);stats['cached_input_tokens']+=getattr(details,'cached_tokens',0) or 0
+  if not response.choices:raise RuntimeError('Incomplete API response')
+  msg=response.choices[0].message
+  calls=list(getattr(msg,'tool_calls',None) or [])
+  if not calls:
+   text=(msg.content or '').strip()
+   if not text or len(text)>12000:raise RuntimeError('Invalid API answer')
+   return text
+  chat.append({'role':'assistant','content':msg.content or None,'tool_calls':[{'id':c.id,'type':'function','function':{'name':c.function.name,'arguments':c.function.arguments}} for c in calls]})
+  for call in calls:
+   cancelled()
+   stats['tool_calls']+=1
+   if stats['tool_calls']>12:raise RuntimeError('Tool budget exceeded')
+   args=json.loads(call.function.arguments)
+   if not isinstance(args,dict):raise ValueError('Invalid tool arguments')
+   if call.function.name=='ha_discover_tools':
+    found=discover(available,args.get('query',''));active.update(tool.name for tool in found)
+    output=json.dumps({'available_tools':[{'name':tool.name,'description':(tool.description or '')[:220]} for tool in available]} if not args.get('query') else {'enabled_tools':[tool.name for tool in found]},ensure_ascii=False)
+   else:
+    if call.function.name not in active:raise ValueError('Tool not enabled')
+    tool=by_name[call.function.name]
+    from jsonschema import validate
+    validate(args,tool.inputSchema)
+    read_only=getattr(getattr(tool,'annotations',None),'readOnlyHint',False) is True
+    signature=call.function.name+'|'+json.dumps(args,sort_keys=True,separators=(',',':'))
+    if not read_only and signature in executed:output=executed[signature]
+    else:
+     stats['action_started']=stats['action_started'] or not read_only
+     cancelled()
+     started=time.monotonic();result=await session.call_tool(call.function.name,args)
+     stats['mcp_seconds']+=time.monotonic()-started
+     failed=tool_failed(result)
+     stats['tools'].append({'type':'mcp_tool_call','server':'home-assistant','tool':call.function.name,'status':'failed' if failed else 'completed'})
+     if failed:raise RuntimeError('MCP tool reported an error')
+     output=tool_text(result)
+     if not read_only:executed[signature]=output
+   chat.append({'role':'tool','tool_call_id':call.id,'content':output})
  raise RuntimeError('API round budget exceeded')
 
 class Runtime:
@@ -165,24 +256,26 @@ class Runtime:
   if self.closed:return
   for name in ('httpx','httpcore','mcp.client.streamable_http'):logging.getLogger(name).setLevel(logging.CRITICAL)
   async with AsyncExitStack() as stack:
-   client=await stack.enter_async_context(AsyncOpenAI(api_key=self.key,max_retries=0,timeout=httpx.Timeout(30,connect=5),http_client=httpx.AsyncClient(trust_env=False)))
-   session=None;tools=None
+   session=None;tools=[]
    while True:
     request=await self.requests.get()
     if request is None:return
     options,instructions,messages,preferences,stats,future=request
     if future.cancelled():continue
+    base_url,transport=endpoint_for(options['model'])
     try:
      async with asyncio.timeout(45):
-      if session is None:session,tools=await connect_mcp(stack,self.connection)
-      task=asyncio.create_task(run_turn(client,session,tools,options,instructions,messages,preferences,stats,
-       cancel_check=getattr(future,'voice_cancel_check',None)))
-      def cancel_task(done,task=task):
-       if done.cancelled() and not self.loop.is_closed():
-        try:self.loop.call_soon_threadsafe(task.cancel)
-        except RuntimeError:pass
-      future.add_done_callback(cancel_task)
-      result=await task
+      if session is None and self.connection is not None:session,tools=await connect_mcp(stack,self.connection)
+      async with AsyncOpenAI(api_key=self.key,base_url=base_url,max_retries=0,timeout=httpx.Timeout(30,connect=5),http_client=httpx.AsyncClient(trust_env=False)) as client:
+       run=run_turn_chat if transport=='chat' else run_turn
+       task=asyncio.create_task(run(client,session,tools,options,instructions,messages,preferences,stats,
+        cancel_check=getattr(future,'voice_cancel_check',None)))
+       def cancel_task(done,task=task):
+        if done.cancelled() and not self.loop.is_closed():
+         try:self.loop.call_soon_threadsafe(task.cancel)
+         except RuntimeError:pass
+       future.add_done_callback(cancel_task)
+       result=await task
      if not future.done():future.set_result(result)
     except asyncio.CancelledError:
      self.closed=True
@@ -230,7 +323,13 @@ class Runtime:
 
 def runtime(root):
  global _runtime
- key=credentials(root);connection=mcp_connection(root)
+ key=credentials(root)
+ try:connection=mcp_connection(root)
+ except ValueError:
+  # No MCP server configured. With Home Assistant bypassed there is no
+  # server to connect to; run without tools instead of failing at startup.
+  if os.environ.get('SPOOF_BYPASS_HA')!='1':raise
+  connection=None
  if not key:raise ValueError('OpenAI API key missing')
  identity=hashlib.sha256(json.dumps([key,connection],sort_keys=True).encode()).hexdigest()
  with _lock:
@@ -250,14 +349,18 @@ def answer(question,history=None):
   result=runtime(ROOT).ask(options,instructions,messages,preferences,stats);success=True;return result
  except VoiceTurnCancelled:raise
  except Exception as error:
-  logging.warning('[openai-agent] request failed type=%s action_started=%s',type(error).__name__,stats['action_started'])
-  return error_message(error,stats['action_started'])
+  logging.warning('[openai-agent] request failed type=%s error=%r action_started=%s qlen=%s hist=%s',type(error).__name__,error,stats['action_started'],len(question),len(history or []),exc_info=True)
+  return error_message(error,stats['action_started'],options['model'])
  finally:
   from privacy import metric
-  metric(ROOT,'codex',{**{k:v for k,v in stats.items() if k!='action_started'},'backend':'openai','model':options['model'],'transport':'responses_local_mcp','elapsed_seconds':round(time.monotonic()-started,3),'success':success})
+  _,transport=endpoint_for(options['model'])
+  metric(ROOT,'codex',{**{k:v for k,v in stats.items() if k!='action_started'},'backend':'openai','model':options['model'],'transport':transport+'_local_mcp','elapsed_seconds':round(time.monotonic()-started,3),'success':success})
 
 def check_connection(root,options=None,key=None,connection=None):
- options=options or config(root);key=key or credentials(root);connection=connection or mcp_connection(root)
+ options=options or config(root);key=key or credentials(root)
+ if connection is None:
+  try:connection=mcp_connection(root)
+  except ValueError:connection=None
  if not key:raise ValueError('Podaj klucz OpenAI API w panelu.')
  async def check():
   from openai import AsyncOpenAI
@@ -265,9 +368,11 @@ def check_connection(root,options=None,key=None,connection=None):
   for name in ('httpx','httpcore','mcp.client.streamable_http'):logging.getLogger(name).setLevel(logging.CRITICAL)
   async with asyncio.timeout(18):
    async with AsyncExitStack() as stack:
-    client=await stack.enter_async_context(AsyncOpenAI(api_key=key,max_retries=0,timeout=8,http_client=httpx.AsyncClient(trust_env=False)))
+    base_url,_=endpoint_for(options['model'])
+    client=await stack.enter_async_context(AsyncOpenAI(api_key=key,base_url=base_url,max_retries=0,timeout=8,http_client=httpx.AsyncClient(trust_env=False)))
     await client.models.retrieve(options['model'])
-    _,tools=await connect_mcp(stack,connection)
+    tools=[]
+    if connection is not None:_,tools=await connect_mcp(stack,connection)
     fingerprint=hashlib.sha256(json.dumps([options['model'],key,connection],sort_keys=True,separators=(',',':')).encode()).hexdigest()
     return {'ok':True,'checked_at':time.time(),'model':options['model'],'mcp_tools':len(tools),'read_only_test':True,'fingerprint':fingerprint}
  try:return asyncio.run(check())

@@ -60,7 +60,7 @@ def home_mcp_args(config_path=None):
 def command(output):
     return [executable(),'exec','--json','--ephemeral','--skip-git-repo-check',
         '--sandbox','read-only','--cd',str(WORKSPACE),
-        '-c','approval_policy="never"','-c','forced_login_method="chatgpt"','-c','model_reasoning_effort='+json.dumps(load_agent_preferences(ROOT)['reasoning_effort']),
+        '-c','approval_policy="never"','-c','model_reasoning_effort='+json.dumps(load_agent_preferences(ROOT)['reasoning_effort']),
         '-c','web_search="live"',
         *(['--model',selected_model()] if selected_model() else []),
         *disabled_mcp_args(),*home_mcp_args(),

@@ -54,3 +54,6 @@ app/*.pem
 .env.*
 *.zip
 *.tar.gz
+codex-bin
+*.bak-*
+app/*.bak-*

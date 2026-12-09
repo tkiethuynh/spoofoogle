@@ -21,7 +21,7 @@ class Session:
         self.last_turn=0
         self.pending=[]
         self.process=subprocess.Popen([executable(),'app-server','--stdio',
-            '-c','approval_policy="never"','-c','model_reasoning_effort="low"','-c','forced_login_method="chatgpt"',
+            '-c','approval_policy="never"','-c','model_reasoning_effort="low"',
             '-c','web_search="live"',*disabled_mcp_args(),
             *home_mcp_args()],
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
@@ -44,14 +44,7 @@ class Session:
             self.rpc('initialize',{'clientInfo':{'name':'mini_voice_agent','title':'Mini Voice Agent','version':'1'}})
             self.send({'method':'initialized','params':{}})
             self.new_thread()
-            # Prepare the HA acknowledgement in this very MCP connection while
-            # warming the model, rather than during the first spoken command.
-            self.answer('Przygotowanie sesji, nie polecenie użytkownika. '
-                'Wykonaj wyłącznie odczyt ha_get_skill_guide z '
-                'file="references/device-control.md". Główna instrukcja jest już w AGENTS.md. '
-                'Przeczytaj wynik i zachowaj instrukcję w kontekście tej sesji. '
-                'Nie wywołuj innych narzędzi, usług HA ani żadnego sterowania. '
-                'Jeśli odczyt się nie uda, nie ponawiaj. Odpowiedz tylko: gotowe.')
+            self.answer('Session warmup, not a user request. Reply only: ready.')
         except Exception:
             self.close()
             raise
